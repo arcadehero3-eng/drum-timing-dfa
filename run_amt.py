@@ -35,11 +35,12 @@ def main():
     ap.add_argument("--max-len", type=float, default=90.0, help="cap on generated length in seconds")
     ap.add_argument("--top-p", type=float, default=0.95)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--ids-file", default=None, help="text file with one piece id per line: generate only these")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tag", default="", help="suffix for a repeat run, e.g. _s2 (use with a different --seed)")
     ap.add_argument("--prompt-from", default="human", choices=["human", "quantized"],
                     help="quantized = prompt with the same notes snapped to the grid (no human microtiming)")
-    ap.add_argument("--timeout", type=float, default=900,
+    ap.add_argument("--timeout", type=float, default=3600,
                     help="seconds per piece; a piece that takes longer is logged as hung and the script exits "
                          "with code 3 (restart it: that piece then gets a new seed, offset 7919 per retry)")
     a = ap.parse_args()
@@ -53,6 +54,9 @@ def main():
     print(f"loaded {a.model} on {dev}")
 
     man = pd.read_csv("inputs/manifest.csv")
+    if a.ids_file:
+        keep = set(open(a.ids_file).read().split())
+        man = man[man.id.isin(keep)]
     if a.limit:
         man = man.head(a.limit)
     out_dir = f"outputs/amt_{a.model.split('/')[-1]}{a.tag}"

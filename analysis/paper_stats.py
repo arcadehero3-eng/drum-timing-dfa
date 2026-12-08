@@ -1,4 +1,4 @@
-"""Paper statistics computed from drumdfa result CSVs (no MIDI needed): cluster bootstrap, Holm, scale-split sensitivity.
+"""Paper statistics computed from drumdfa result CSVs (no MIDI needed): cluster bootstrap, Holm, leave-one-drummer-out, scale-split sensitivity.
 Usage: python paper_stats.py <full alpha_all.csv> <full dfa_curves.csv> <heldout alpha_all.csv> <out dir>"""
 import sys, os, numpy as np, pandas as pd
 from scipy.stats import wilcoxon
@@ -31,10 +31,11 @@ def paired(df, m, voice, col, ref='human'):
     return both
 
 lines = []
-# 1. drummer-cluster bootstrap + raw and Holm p, family = 2 AMT models x 3 voices x 5 measures
+# 1. drummer-cluster bootstrap + raw and Holm p, family = 3 AMT models x 3 voices x 5 measures (45 tests),
+#    plus the largest Wilcoxon p with any one drummer left out
 full = pd.read_csv(FULL)
 rows = []
-for m in ['amt_music-medium-800k', 'amt_music-small-800k', 'pink08', 'white']:
+for m in ['amt_music-medium-800k', 'amt_music-small-800k', 'amt_music-large-800k', 'pink08', 'white']:
     for v in ['hihat_ride', 'kick', 'snare']:
         for c in MEAS:
             both = paired(full, m, v, c)
@@ -42,19 +43,22 @@ for m in ['amt_music-medium-800k', 'amt_music-small-800k', 'pink08', 'white']:
             d = both.m - both.h; grp = drummer(both.index.to_series()).values
             med, lo, hi = cluster_ci(d.values, grp)
             per_dr = d.groupby(grp).median(); n_dr = len(per_dr); same = int((np.sign(per_dr) == np.sign(med)).sum())
+            p_lodo = max((wilcoxon(both.m[grp != g], both.h[grp != g]).pvalue for g in np.unique(grp)
+                          if (grp != g).sum() >= 6), default=np.nan)
             rows.append(dict(method=m, voice=v, measure=c, n_pairs=len(both), n_drummers=n_dr, drummers_same_sign=same,
                              human=both.h.median(), model=both.m.median(), diff=med, ci_lo=lo, ci_hi=hi,
-                             p_raw=wilcoxon(both.m, both.h).pvalue))
+                             p_raw=wilcoxon(both.m, both.h).pvalue, p_lodo_max=p_lodo))
 st = pd.DataFrame(rows)
 fam = st.method.str.startswith('amt')
 st.loc[fam, 'p_holm'] = holm(st.loc[fam, 'p_raw'].values)
 st.to_csv(f'{OUT}/cluster_bootstrap.csv', index=False)
 lines += ['1. Paired differences vs human, full set. CI: bootstrap over drummers (clusters) then pieces.',
-          '   Holm family: AMT medium + small x 3 voices x 5 measures (30 tests).', '']
+          '   Holm family: AMT medium + small + large x 3 voices x 5 measures (45 tests).',
+          '   p_lodo: largest raw p with any one drummer left out. Robust: p_holm < 0.05, CI excludes 0, p_lodo < 0.05.', '']
 show = st[st.method.str.startswith('amt')].copy()
 for _, r in show.iterrows():
     lines.append(f"{r.method[4:-5]:<14}{r.voice:<11}{r.measure:<15} n={r.n_pairs:<4} dr={r.n_drummers} same={r.drummers_same_sign}  "
-                 f"{r.human:.2f} vs {r.model:.2f}  diff {r['diff']:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]  p_raw {r.p_raw:.1e}  p_holm {r.p_holm:.1e}")
+                 f"{r.human:.2f} vs {r.model:.2f}  diff {r['diff']:+.3f} [{r.ci_lo:+.3f}, {r.ci_hi:+.3f}]  p_raw {r.p_raw:.1e}  p_holm {r.p_holm:.1e}  p_lodo {r.p_lodo_max:.1e}")
 lines.append('')
 
 # 2. scale-split sensitivity from F(n) curves (hi-hat, kick, snare; plain)
@@ -93,7 +97,7 @@ for v in ['hihat_ride', 'kick', 'snare']:
 
 # 3. Table 3 cells for AMT small
 lines.append('3. Table 3 cells (full set): n and medians')
-for m in ['human', 'amt_music-medium-800k', 'amt_music-small-800k']:
+for m in ['human', 'amt_music-medium-800k', 'amt_music-small-800k', 'amt_music-large-800k']:
     for v in ['hihat_ride', 'kick', 'snare']:
         g = full[(full.method == m) & (full.voice == v)]
         lines.append(f"{m:<24}{v:<11} n_alpha={g.alpha.notna().sum():<4} alpha={g.alpha.median():.2f} short={g.alpha_short.median():.2f} long={g.alpha_long.median():.2f} std={g.std_ms.median():.1f}")
